@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__
@@ -44,13 +45,20 @@ def _saves(args) -> Path:
     return Path(args.saves) if args.saves else default_saves()
 
 
-def _open_db(args, required: bool = True) -> ModDatabase | None:
+@contextmanager
+def _open_db(args, required: bool = True):
+    """Yield the mod database (or None if optional and missing); always closed after."""
     path = Path(args.db) if args.db else default_db()
     if not path.is_file():
         if required:
             raise OperationError(f"mod database not found at {path} (use --db)")
-        return None
-    return ModDatabase(path)
+        yield None
+        return
+    db = ModDatabase(path)
+    try:
+        yield db
+    finally:
+        db.close()
 
 
 def _config_path(name: str, saves: Path) -> Path:
@@ -145,8 +153,12 @@ def _apply(args, plan: Plan, source_path: Path, suffix: str, db) -> int:
 # --------------------------------------------------------------------------- #
 
 def cmd_configs(args) -> int:
+    with _open_db(args, required=False) as db:
+        return _configs(args, db)
+
+
+def _configs(args, db) -> int:
     saves = _saves(args)
-    db = _open_db(args, required=False)
     print(f"Configurations in {saves}:")
     for p in sorted(saves.glob("*.Civ6Cfg")):
         try:
@@ -170,9 +182,13 @@ def cmd_groups(args) -> int:
 
 
 def cmd_list(args) -> int:
+    with _open_db(args, required=False) as db:
+        return _list(args, db)
+
+
+def _list(args, db) -> int:
     path = _config_path(args.config, _saves(args))
     cfg = Config.load(path)
-    db = _open_db(args, required=False)
     print(f"{path.stem}: {len(cfg.mods)} mods")
     for m in sorted(cfg.mods, key=lambda m: (db.display_name(m.key, m.title) if db else m.title).lower()):
         title = db.display_name(m.key, m.title) if db else m.title
@@ -207,9 +223,9 @@ def cmd_diff(args) -> int:
 
 def cmd_remove(args) -> int:
     path = _config_path(args.config, _saves(args))
-    db = _open_db(args, required=False)
-    plan = plan_remove(Config.load(path), args.mods, db)
-    return _apply(args, plan, path, "edited", db)
+    with _open_db(args, required=False) as db:
+        plan = plan_remove(Config.load(path), args.mods, db)
+        return _apply(args, plan, path, "edited", db)
 
 
 def cmd_add(args) -> int:

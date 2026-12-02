@@ -76,7 +76,7 @@ class ModDatabase:
         self.path = Path(path)
         if not self.path.is_file():
             raise FileNotFoundError(f"mod database not found: {self.path}")
-        self._tmpdir = tempfile.TemporaryDirectory(prefix="civconfig-")
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="civconfig-", ignore_cleanup_errors=True)
         copy = Path(self._tmpdir.name) / "Mods.sqlite"
         shutil.copy2(self.path, copy)
         self.conn = sqlite3.connect(f"file:{copy.as_posix()}?mode=ro", uri=True)
