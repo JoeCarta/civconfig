@@ -48,13 +48,36 @@ def _finish(source: Config, new_mods: list[ModEntry], db: ModDatabase | None) ->
     return Plan(source, new_mods, added, removed, check_loadout(new_mods, db))
 
 
-def _resolve_one(query: str, candidates: list, what: str):
+def _resolve_one(query: str, candidates: list, what: str, where: str = "",
+                 db: ModDatabase | None = None):
+    def name(c):
+        if getattr(c, "display_name", None):
+            return c.display_name
+        return db.display_name(c.key, c.title) if db else c.title
     if not candidates:
-        raise OperationError(f"no {what} matches {query!r}")
+        raise OperationError(f"no {what} {where} matches {query!r}".replace("  ", " "))
     if len(candidates) > 1:
-        names = "; ".join(getattr(c, "display_name", None) or c.title for c in candidates[:8])
-        raise OperationError(f"{query!r} matches {len(candidates)} {what}s: {names}. Be more specific.")
+        names = "; ".join(name(c) for c in candidates[:8])
+        raise OperationError(f"{query!r} matches {len(candidates)} {what}s {where}: {names}. "
+                             "Be more specific.".replace("  ", " "))
     return candidates[0]
+
+
+def _find_in_config(source: Config, query: str, db: ModDatabase | None) -> list[ModEntry]:
+    """Mods in a configuration matching a title, mod ID or Workshop ID; with the mod
+    database, readable names work too (some mods store a LOC_ key as their title)."""
+    hits = source.find(query)
+    if db is None:
+        return hits
+    q = query.strip().lower()
+    readable_exact = [m for m in source.mods if db.display_name(m.key, m.title).lower() == q]
+    if readable_exact:
+        return readable_exact
+    if hits and any(q == h.title.lower() or q in (h.key, h.workshop_id.lower()) for h in hits):
+        return hits
+    seen = {h.key for h in hits}
+    return hits + [m for m in source.mods
+                   if m.key not in seen and q in db.display_name(m.key, m.title).lower()]
 
 
 # --------------------------------------------------------------------------- #
@@ -89,7 +112,8 @@ def plan_rebuild(source: Config, target_keys: list[str], db: ModDatabase | None,
 
 
 def plan_remove(source: Config, queries: list[str], db: ModDatabase | None) -> Plan:
-    drop = {_resolve_one(q, source.find(q), "mod in this configuration").key for q in queries}
+    drop = {_resolve_one(q, _find_in_config(source, q, db), "mod", "in this configuration", db).key
+            for q in queries}
     return _finish(source, [m for m in source.mods if m.key not in drop], db)
 
 
@@ -106,7 +130,7 @@ def plan_add(source: Config, queries: list[str], db: ModDatabase,
              donors: list[Config] = ()) -> Plan:
     mods = list(source.mods)
     for q in queries:
-        mod = _resolve_one(q, db.find(q), "installed mod")
+        mod = _resolve_one(q, db.find(q), "installed mod", db=db)
         if source.has(mod.mod_id):
             raise OperationError(f"{mod.display_name} is already in {source.name}")
         mods.append(_entry_for(mod, donors))
@@ -115,8 +139,9 @@ def plan_add(source: Config, queries: list[str], db: ModDatabase,
 
 def plan_swap(source: Config, old_query: str, new_query: str, db: ModDatabase,
               donors: list[Config] = ()) -> Plan:
-    old = _resolve_one(old_query, source.find(old_query), "mod in this configuration")
-    new = _resolve_one(new_query, db.find(new_query), "installed mod")
+    old = _resolve_one(old_query, _find_in_config(source, old_query, db), "mod",
+                       "in this configuration", db)
+    new = _resolve_one(new_query, db.find(new_query), "installed mod", db=db)
     if source.has(new.mod_id):
         raise OperationError(f"{new.display_name} is already in {source.name}")
     entry = _entry_for(new, donors)
