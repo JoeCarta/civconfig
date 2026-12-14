@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .cfgfile import Config, ConfigFormatError, ModEntry
-from .checks import Issue, blocking, check_loadout
+from .checks import Issue, blocking, check_loadout, check_settings
 from .moddb import ModDatabase
 
 
@@ -122,6 +122,12 @@ def plan_swap(source: Config, old_query: str, new_query: str, db: ModDatabase,
     entry = _entry_for(new, donors)
     mods = [entry if m.key == old.key else m for m in source.mods]
     return _finish(source, mods, db)
+
+
+def add_settings_checks(plan: Plan, db: ModDatabase, index) -> Plan:
+    """Also check the setup's leaders, civilizations and map against the new mods."""
+    plan.issues.extend(check_settings(plan.source, {m.key for m in plan.mods}, db, index))
+    return plan
 
 
 # --------------------------------------------------------------------------- #

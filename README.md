@@ -21,10 +21,11 @@ The file is binary, so it can't be edited by hand. And when two mods clash (for 
 
 | Command | What it does |
 |---|---|
-| `rebuild` | Builds a **new configuration** with the settings of an old one and the mods you have on now (your current mod group in *Additional Content*), another mod group, or another configuration's mods. |
+| `rebuild` | Builds a **new configuration** with the settings of an old one and the mods you have on now (your current mod group in *Additional Content*), another mod group, or another configuration's mods. `--all` does every configuration at once. |
 | `diff` | Shows what `rebuild` would change, without writing anything. |
 | `remove` / `add` / `swap` | Edits the mod list of a configuration: remove a mod, add an installed mod, or replace one mod with another. |
-| `check` | Checks a configuration or mod group for problems: mods not installed, missing dependencies, mods that block each other, and mods that replace the same interface script (only one of them can win). |
+| `check` | Checks a configuration or mod group for problems: mods not installed, missing dependencies, mods that block each other, mods that replace the same interface script (only one of them can win), and **game settings that need a mod you removed** (a leader, civilization or map script). `--ack` hides warnings you've already dealt with. |
+| `audit` | What changed since the last audit: mods Steam updated or removed, which configurations use them, and new problems in your mod group. `--install-task` runs it daily with Windows Task Scheduler and pops up a notification when something needs attention. |
 | `configs` / `groups` / `list` | Lists your saved configurations, your mod groups, or the mods inside a configuration. |
 
 Safety built in:
@@ -78,7 +79,18 @@ python -m civconfig swap   "my setup" "Historic Speed" "Legendary Speed"
 
 # Check for conflicts before launching the game
 python -m civconfig check                  # the mod group selected in the game
-python -m civconfig check "my setup"       # the mods stored in a configuration
+python -m civconfig check "my setup"       # a configuration: its mods and its settings
+python -m civconfig check --ack            # I've dealt with these: hide them from now on
+
+# Move every configuration to the current mods at once
+python -m civconfig rebuild --all --dry-run
+python -m civconfig rebuild --all                     # writes "<name> (rebuilt)" files
+python -m civconfig rebuild --all --match "earth"     # only configs whose name contains "earth"
+
+# What changed since last time? (Steam updates, removed mods, new conflicts)
+python -m civconfig audit
+python -m civconfig audit --install-task --time 18:00   # daily, with a notification
+python -m civconfig audit --remove-task
 ```
 
 Configurations can be named by file name, by name without the extension, or by part of the name. Mods can be named by title, part of a title, mod ID or Steam Workshop ID. If a name is ambiguous, CivConfig lists the matches instead of guessing.
@@ -118,6 +130,8 @@ Dry run: nothing written.
 | `civconfig/moddb.py` | Reads the game's `Mods.sqlite`: installed mods, mod groups, readable names, dependencies, blocks, and which UI scripts each mod replaces. |
 | `civconfig/ops.py` | Builds a "plan" (new mod list, mods added and removed) and writes it safely. |
 | `civconfig/checks.py` | Compatibility rules. Errors block a write; warnings are reported. |
+| `civconfig/content.py` | Reads the leaders, civilizations and map script a setup uses, and finds which mods provide them. |
+| `civconfig/state.py` | CivConfig's own folder (`%LOCALAPPDATA%\civconfig`): content cache, acknowledged warnings, audit baseline and log. |
 | `civconfig/cli.py` | Command-line interface. |
 
 ### The `.Civ6Cfg` format (mod lists)
@@ -131,20 +145,31 @@ The format is undocumented. This layout was worked out by comparing configuratio
 
 Because only the two lists change, the map, rules, game modes and player slots are carried over exactly.
 
+Settings are read the same way. Each player slot stores its leader and civilization as text values under fixed field hashes (`5f5ecde8` leader, `2f5c5e9d` civilization), and the map script under `5a87d863` (for example `GiantEarth.lua`).
+
+### Which mod provides a leader or map?
+
+- **Map scripts:** the game's mod database lists every file each mod ships, so the mod that provides `GiantEarth.lua` is a database lookup.
+- **Leaders and civilizations:** a mod adds one by declaring it in its `Types` table with `KIND_LEADER` or `KIND_CIVILIZATION`, in an `.xml` or `.sql` data file. CivConfig scans those files for declarations only (a mod that merely *changes* Trajan doesn't count as providing him), and caches the result by each mod's last-modified time.
+
+A setting is flagged when every mod that provides it is missing from the new mod list. Base-game and official DLC content is always available, so it is never flagged.
+
 ## Tests
 
-`python -m pytest` runs 26 tests. They use real configurations saved by the game (in `fixtures/`) and a small synthetic `Mods.sqlite` built by the tests, so the game doesn't need to be installed. Highlights:
+`python -m pytest` runs 37 tests. They use real configurations saved by the game (in `fixtures/`) and a small synthetic `Mods.sqlite` built by the tests, so the game doesn't need to be installed. Highlights:
 
 - Reading and writing a configuration with no changes gives a byte-identical file.
 - Removing the cheat menu gives **exactly** the file that was hand-edited and loaded successfully in the game (384 bytes smaller: one 192-byte entry in each list).
 - Rebuild, add, remove and swap never change the settings bytes.
 - Missing dependencies, blocks, UI conflicts, uninstalled mods and duplicates are detected.
+- The 48 leaders, the civilizations and the map script are read from a real configuration; a map or leader whose mod is removed is flagged, and mods that only *mention* a leader are not counted as providing it.
+- Batch rebuild, acknowledged warnings, and the audit (including a simulated Steam update) are tested end to end.
 - Blocking errors stop the write, overwrites keep a backup, and dry runs write nothing.
 - Corrupted, truncated and inconsistent files are rejected.
 
-## Limitations and next steps
+## Limitations
 
-- **Checking settings against removed mods** (for example, a leader or city-state picked in a slot whose mod you removed) is the next feature. It needs a lookup from each content type to the mod that adds it.
-- **Workshop watcher:** a scheduled or start-up check that flags configurations made stale when Steam updates or removes a mod.
-- Loading the result in the game is still a manual final check. The structure is verified automatically, but only the game itself can confirm a configuration loads.
+- **Loading in the game is still the final check.** The file structure is verified automatically, but only the game itself can confirm a configuration loads.
+- **City-states** picked by hand aren't checked against removed mods yet; leaders, civilizations and the map script are.
+- **Leader detection reads mod files.** It works for mods that declare leaders in standard `Types` rows (nearly all of them); a mod that builds them in an unusual way could be missed, which means a missed warning, never a wrong edit.
 - If a game patch changes the file layout, CivConfig refuses to edit the file rather than guessing.

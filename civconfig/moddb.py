@@ -37,6 +37,7 @@ class InstalledMod:
     display_name: str         # readable English name
     workshop_id: str
     path: str                 # .modinfo path
+    last_write: int = 0       # .modinfo last-modified time, as the game recorded it
     dependencies: list[tuple[str, str]] = field(default_factory=list)  # (mod_id, title)
     blocks: list[tuple[str, str]] = field(default_factory=list)
 
@@ -96,7 +97,7 @@ class ModDatabase:
     # ------------------------------------------------------------------ #
     def _load_mods(self) -> dict[str, InstalledMod]:
         q = """
-            SELECT m.ModRowId, m.ModId, s.Path,
+            SELECT m.ModRowId, m.ModId, s.Path, s.LastWriteTime,
                    (SELECT Value FROM ModProperties p
                      WHERE p.ModRowId = m.ModRowId AND p.Name = 'Name'),
                    (SELECT Value FROM ModProperties p
@@ -104,14 +105,15 @@ class ModDatabase:
               FROM Mods m LEFT JOIN ScannedFiles s USING (ScannedFileRowId)
         """
         mods = {}
-        for row_id, mod_id, path, name, sub_id in self.conn.execute(q):
+        for row_id, mod_id, path, last_write, name, sub_id in self.conn.execute(q):
             name = name or mod_id
             path = path or ""
             match = _WORKSHOP_RE.search(path.replace("/", "\\") + "\\") if path else None
             workshop = sub_id or (match.group(1) if match else "")
             mods[mod_id.lower()] = InstalledMod(
                 row_id=row_id, mod_id=mod_id, name=name,
-                display_name=self._localize(row_id, name), workshop_id=workshop, path=path)
+                display_name=self._localize(row_id, name), workshop_id=workshop, path=path,
+                last_write=int(last_write or 0))
         for row_id, other_id, rel, title in self.conn.execute(
                 "SELECT ModRowId, OtherModId, Relationship, OtherModTitle FROM ModRelationships"):
             for mod in mods.values():
@@ -175,6 +177,22 @@ class ModDatabase:
             return exact
         return [m for m in self.mods.values()
                 if q in m.display_name.lower() or q in m.name.lower()]
+
+    def files(self, mod_key: str) -> list[str]:
+        """Paths of the files a mod ships, relative to its .modinfo folder."""
+        mod = self.mods.get(mod_key.lower())
+        if not mod:
+            return []
+        return [p for (p,) in self.conn.execute(
+            "SELECT Path FROM ModFiles WHERE ModRowId = ?", (mod.row_id,))]
+
+    def file_names(self, mod_key: str) -> set[str]:
+        if not hasattr(self, "_names"):
+            self._names: dict[int, set[str]] = {}
+            for row, p in self.conn.execute("SELECT ModRowId, Path FROM ModFiles"):
+                self._names.setdefault(row, set()).add(p.replace("\\", "/").rsplit("/", 1)[-1].lower())
+        mod = self.mods.get(mod_key.lower())
+        return self._names.get(mod.row_id, set()) if mod else set()
 
     def display_name(self, mod_key: str, fallback: str = "") -> str:
         mod = self.mods.get(mod_key.lower())

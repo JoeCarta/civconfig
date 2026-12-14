@@ -233,6 +233,28 @@ class Config:
         out += self.data[cursor:]
         return bytes(out)
 
+    def text_values(self, field_hash: bytes) -> list[str]:
+        """Every text value stored under one field hash, outside the mod lists.
+
+        Used to read game settings such as each player slot's leader. The scan
+        looks for the hash followed by the text type code and then validates
+        the value, so stray byte matches are skipped.
+        """
+        data, out = self.data, []
+        skip = [(s.start, s.end) for s in self._spans]
+        marker = field_hash + struct.pack("<I", TEXT_TYPE)
+        pos = data.find(marker)
+        while pos >= 0:
+            if not any(a <= pos < b for a, b in skip):
+                try:
+                    _, text, _ = _read_text(data, pos)
+                    if text:
+                        out.append(text)
+                except (ConfigFormatError, UnicodeDecodeError):
+                    pass
+            pos = data.find(marker, pos + 1)
+        return out
+
     def settings_bytes(self) -> bytes:
         """Everything except the mod lists: used to prove settings are unchanged."""
         parts, cursor = [], 0

@@ -17,6 +17,7 @@ class Issue:
     level: str
     kind: str
     message: str
+    key: str = ""        # stable id, so a warning can be acknowledged and hidden later
 
     def as_dict(self) -> dict:
         return {"level": self.level, "kind": self.kind, "message": self.message}
@@ -77,7 +78,21 @@ def check_loadout(mods: list[ModEntry], db: ModDatabase | None) -> list[Issue]:
         winner = db.display_name(ranked[-1][0])
         issues.append(Issue(WARNING, "ui-conflict",
                             f"'{label[tkey]}' is replaced by {len(mods_for)} mods: {names}. "
-                            f"Only {winner} wins unless the mods were made to work together."))
+                            f"Only {winner} wins unless the mods were made to work together.",
+                            key="ui-conflict:" + tkey + ":" + ",".join(sorted(mods_for))))
+    return issues
+
+
+def check_settings(cfg, enabled_keys: set[str], db: ModDatabase, index) -> list[Issue]:
+    """Settings (leaders, civilizations, map) whose only providing mods are not enabled."""
+    from .content import missing_content
+    issues = []
+    for miss in missing_content(cfg, enabled_keys, db, index):
+        issues.append(Issue(WARNING, "missing-content",
+                            f"the setup uses {miss.what} {miss.name}, which comes from "
+                            f"{' / '.join(miss.providers)}; that mod is not enabled, so the game "
+                            "can't load this setup as saved",
+                            key=f"missing-content:{miss.name.lower()}"))
     return issues
 
 
